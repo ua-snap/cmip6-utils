@@ -8,7 +8,7 @@ cheap (metadata only, seconds per store)
   - dtype == config.OUTPUT_DTYPE, shape == sim store shape
   - every zarr chunk of the variable exists on disk (nchunks_initialized == nchunks)
   - time coordinate identical to the sim store's
-  - provenance attrs present; qdm_rank_main_only == --expect_main_only (if given)
+  - provenance attrs present; QDM ranking window == training window
 
 full (reads both stores once each)
   - NaN count equal to the sim's, AND per-cell NaN-count map (sum over time) equal,
@@ -16,15 +16,16 @@ full (reads both stores once each)
     (the fillna fix guarantees output NaN == input NaN; this is the strongest cheap
     proxy that needs no chunk alignment between the two stores)
   - finite nanmin / nanmax, count outside config.SQUEEZE_LIMITS (should be 0)
-  - optional --hash: sha1 over the md5 of every chunk file, for bitwise run-to-run
-    comparisons (T5 determinism test)
+  - optional --hash: sha1 over the md5 of every decoded chunk, for bitwise run-to-run
+    comparisons
 
 Example usage:
     python check_adjusted_complete.py \
-        --adjusted_dir /beegfs/CMIP6/jdpaul3/cmip6_patch_31d_reruns/12km/adjusted \
-        --sim_dirs /beegfs/.../cmip6_12km_downscaling/cmip6_zarr /beegfs/.../sfcWind_hurs_hursmin/cmip6_zarr \
-        --mode full --expect_main_only false \
-        --out_csv /beegfs/CMIP6/jdpaul3/cmip6_patch_31d_reruns/12km/qc/completeness.csv
+        --adjusted_dir /beegfs/CMIP6/$USER/cmip6_12km_downscaling/adjusted \
+        --sim_dirs /beegfs/CMIP6/$USER/cmip6_12km_downscaling/cmip6_zarr \
+        --train_dirs /beegfs/CMIP6/$USER/cmip6_12km_downscaling/trained_datasets \
+        --mode full \
+        --out_csv /beegfs/CMIP6/$USER/cmip6_12km_downscaling/qc/completeness.csv
 
     --stores 'pr_*'      glob on store names
     --shard 2/8          process every 8th store starting at index 2 (slurm array use)
@@ -56,11 +57,10 @@ logging.basicConfig(
 
 EXPECTED_DIMS = ("time", "y", "x")
 PROVENANCE_ATTRS = (
-    "qdm_rank_main_only",
     "qdm_rank_window_days",
+    "qdm_train_window_days",
     "xclim_version",
     "cmip6_utils_commit",
-    "bias_adjust_version",
 )
 
 
@@ -126,7 +126,7 @@ def climate_var(ds):
     return vs[0]
 
 
-def cheap_check(adj_path, sim_path, expect_main_only=None):
+def cheap_check(adj_path, sim_path):
     """Metadata-only completeness check. Returns a dict with 'status' and 'problems'."""
     adj_path = Path(adj_path)
     res = {"store": adj_path.name, "sim_path": str(sim_path), "mode": "cheap"}
@@ -166,11 +166,10 @@ def cheap_check(adj_path, sim_path, expect_main_only=None):
         for a in PROVENANCE_ATTRS:
             if a not in ds.attrs:
                 problems.append(f"no_attr_{a}")
-        res["qdm_rank_main_only"] = ds.attrs.get("qdm_rank_main_only")
-        if expect_main_only is not None and "qdm_rank_main_only" in ds.attrs:
-            got = str(ds.attrs["qdm_rank_main_only"]).lower() == "true"
-            if got != expect_main_only:
-                problems.append(f"rank_main_only_is_{got}")
+        res["qdm_rank_window_days"] = ds.attrs.get("qdm_rank_window_days")
+        res["qdm_train_window_days"] = ds.attrs.get("qdm_train_window_days")
+        if res["qdm_rank_window_days"] != res["qdm_train_window_days"]:
+            problems.append("rank_window_ne_train_window")
         res["cmip6_utils_commit"] = ds.attrs.get("cmip6_utils_commit")
         res["creation_date"] = ds.attrs.get("creation_date")
         for a in (
@@ -216,7 +215,7 @@ def hash_store(adj_path, var_id):
 
     Hashes the decompressed chunk contents, not the files: multithreaded Blosc
     may lay out its compressed blocks in a different order on every write, so
-    identical data can produce different chunk files (seen in T5, 2026-11-16).
+    identical data can produce different chunk files.
     """
     d = Path(adj_path) / var_id
     compressor = zarr.open_array(str(d), mode="r").compressor
@@ -231,11 +230,9 @@ def hash_store(adj_path, var_id):
     return hashlib.sha1("\n".join(items).encode()).hexdigest()
 
 
-def full_check(
-    adj_path, sim_path, expect_main_only=None, do_hash=False, train_path=None
-):
+def full_check(adj_path, sim_path, do_hash=False, train_path=None):
     """cheap_check + NaN mask == (sim NaN | untrained cell) + value range + optional hash."""
-    res = cheap_check(adj_path, sim_path, expect_main_only)
+    res = cheap_check(adj_path, sim_path)
     res["mode"] = "full"
     problems = [p for p in res["problems"].split(";") if p]
     if "missing" in problems or sim_path is None:
@@ -309,7 +306,6 @@ def parse_args():
         "--stores", type=str, default="*_adjusted.zarr", help="glob on store names"
     )
     p.add_argument("--mode", choices=["cheap", "full"], default="cheap")
-    p.add_argument("--expect_main_only", type=str, default=None, help="true/false")
     p.add_argument("--hash", action="store_true", help="hash chunk files (full mode)")
     p.add_argument("--out_csv", type=str, default=None)
     p.add_argument(
@@ -320,9 +316,6 @@ def parse_args():
 
 if __name__ == "__main__":
     args = parse_args()
-    expect = None
-    if args.expect_main_only is not None:
-        expect = args.expect_main_only.strip().lower() in ("true", "t", "1", "yes")
     stores = sorted(Path(args.adjusted_dir).glob(args.stores))
     stores = [s for s in stores if s.name.endswith(".zarr")]
     if args.shard:
@@ -339,12 +332,11 @@ if __name__ == "__main__":
             r = full_check(
                 s,
                 sim_path,
-                expect,
                 do_hash=args.hash,
                 train_path=find_train_path(s, args.train_dirs),
             )
         else:
-            r = cheap_check(s, sim_path, expect)
+            r = cheap_check(s, sim_path)
         rows.append(r)
         logging.info(f"{r['status']:4} {s.name} {r['problems']}")
 

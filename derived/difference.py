@@ -501,7 +501,7 @@ if __name__ == "__main__":
 
         # Read in the stores' native zarr chunks: the output inherits the minuend's
         # encoding, and dask chunks that straddle zarr chunks are rejected on write
-        # (e.g. the old fixed (365, 150, 150) vs patch_31d's (365, 100, 100) stores).
+        # (e.g. older (365, 150, 150) stores vs the current (365, 100, 100) layout).
         chunk_dict = {}
 
         # CRITICAL: Force filesystem cache refresh before opening zarr files

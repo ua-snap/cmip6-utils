@@ -22,21 +22,16 @@ trained_qm_tmp_fn = "trained_qdm_{var_id}_{model}.zarr"
 
 cmip6_adjusted_tmp_fn = "{var_id}_{model}_{scenario}_adjusted.zarr"
 
-# ---------------------------------------------------------------------------
 # QDM bias-adjustment parameters (shared by train_qm.py and bias_adjust.py).
-# See patch_31d_review/README.md (Appendix A1) for QDM_RANK_WINDOWED (issue #125).
-# ---------------------------------------------------------------------------
+# bias_adjust.py ranks `sim` over the same window the QDM was trained with
+# (see qdm_window_patch.py).
 QDM_NQUANTILES = 100
 QDM_WINDOW = 31  # days; group="time.dayofyear" with a centred +/-15 day window
-# True  -> rank `sim` against the same 31-day window used in training (the fix).
-# False -> legacy xclim 0.47 behaviour: rank against the exact day-of-year only.
-QDM_RANK_WINDOWED = True
 
 # Spatial chunk edge (cells) used for the time=-1 adjustment chunks, per resolution.
-# Windowed ranking needs ~0.45 KB per cell-timestep per task (vs ~60x less for the
-# legacy exact-day ranking): a 15x15 SSP block peaks at ~2.8 GB, 30x30 at ~13 GB.
-# 15 is the measured sweet spot (2026-11-16 tests, PATCH_31D_PLAN.md section 11);
-# outputs are bit-identical across chunk sizes and worker layouts.
+# Windowed ranking needs ~0.45 KB per cell-timestep per task: a 15x15 SSP block peaks
+# at ~2.8 GB, 30x30 at ~13 GB. 15 is the measured sweet spot; outputs are
+# bit-identical across chunk sizes and worker layouts.
 ADJUST_CHUNK_SIZE = {"12km": 15, "4km": 15}
 # (y, x) grid shape -> resolution label, used to infer the resolution from a sim store.
 GRID_SHAPE_TO_RESOLUTION = {(211, 282): "12km", (460, 443): "4km"}

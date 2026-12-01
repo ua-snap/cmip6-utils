@@ -4,22 +4,22 @@ example usage:
     python run_bias_adjust.py \
         --partition t2small \
         --conda_env_name cmip6-utils \
-        --worker_script /beegfs/CMIP6/kmredilla/cmip6-utils/bias_adjust/bias_adjust.py \
-        --sim_dir /beegfs/CMIP6/kmredilla/cmip6_4km_downscaling/cmip6_zarr/ \
-        --train_dir /beegfs/CMIP6/kmredilla/cmip6_4km_downscaling/trained_datasets/ \
-        --output_dir /beegfs/CMIP6/kmredilla/cmip6_4km_downscaling/adjusted \
-        --tmp_dir /beegfs/CMIP6/kmredilla/cmip6_4km_downscaling/tmp \
+        --worker_script /beegfs/CMIP6/$USER/cmip6-utils/bias_adjust/bias_adjust.py \
+        --sim_dir /beegfs/CMIP6/$USER/cmip6_4km_downscaling/cmip6_zarr/ \
+        --train_dir /beegfs/CMIP6/$USER/cmip6_4km_downscaling/trained_datasets/ \
+        --output_dir /beegfs/CMIP6/$USER/cmip6_4km_downscaling/adjusted \
+        --tmp_dir /beegfs/CMIP6/$USER/cmip6_4km_downscaling/tmp \
         --models 'GFDL-ESM4 CESM2' \
         --scenarios 'historical ssp245' \
         --variables 'tasmax pr' \
-        --slurm_dir /beegfs/CMIP6/kmredilla/cmip6_downscaling/slurm \
+        --slurm_dir /beegfs/CMIP6/$USER/cmip6_downscaling/slurm \
         --resolution 12km
 
 Optional:
     --exclude 'sfcWind:CNRM-CM6-1-HR:historical sfcWind:EC-Earth3-Veg:historical'
     --skip_complete        skip combos whose output already passes the cheap completeness check
     --dry_run              write the .slurm files but do not submit
-    --extra_args '--rank_main_only true --chunk_size 25'   passed through to bias_adjust.py
+    --extra_args '--chunk_size 25'   passed through to bias_adjust.py
     --time_limit/--cpus_per_task/--mem   override config.SLURM_BIAS_ADJUST
 """
 

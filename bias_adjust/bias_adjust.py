@@ -7,8 +7,9 @@ Example usage:
         --adj_path /beegfs/CMIP6/.../adjusted/pr_GFDL-ESM4_historical_adjusted.zarr \
         --tmp_path /beegfs/CMIP6/.../tmp
 
-Processing outline (see patch_31d_review/README.md, Appendix A3):
-  1. Apply the QDM ranking-window patch (config.QDM_RANK_WINDOWED / --rank_main_only).
+Processing outline:
+  1. Apply the QDM ranking-window patch (qdm_window_patch.py), so that `sim` is ranked over
+     the same day-of-year window the QDM was trained with.
   2. Open the sim store with time=-1 spatial chunks (config.ADJUST_CHUNK_SIZE per resolution)
      and the trained QDM store rechunked to the same spatial chunks.
   3. qm.adjust(...) -> transpose to (time, y, x) -> fillna(sim) -> cast float32
@@ -52,9 +53,6 @@ from config import (
     OUTPUT_CHUNKS,
     OUTPUT_COMPRESSOR,
     OUTPUT_DTYPE,
-    QDM_NQUANTILES,
-    QDM_RANK_WINDOWED,
-    QDM_WINDOW,
     SQUEEZE_LIMITS,
 )
 from train_qm import get_var_id
@@ -64,8 +62,6 @@ logging.basicConfig(
     format="%(asctime)s - %(levelname)s - %(message)s",
     handlers=[logging.StreamHandler()],
 )
-
-BIAS_ADJUST_VERSION = "2026-11-16 patch_31d"
 
 
 def configure_dask_for_adjustment(
@@ -457,18 +453,6 @@ def str2bool(value):
     raise argparse.ArgumentTypeError(f"Expected true/false, got {value!r}")
 
 
-def parse_isel(spec):
-    """Parse an --isel spec like "y=0:50,x=100:150" into {dim: slice}."""
-    if not spec:
-        return None
-    out = {}
-    for part in spec.split(","):
-        dim, rng = part.split("=")
-        start, stop = rng.split(":")
-        out[dim.strip()] = slice(int(start), int(stop))
-    return out
-
-
 def parse_args():
     """Parse some arguments"""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -498,13 +482,6 @@ def parse_args():
     )
     # --- optional overrides (defaults come from config.py) ---
     parser.add_argument(
-        "--rank_main_only",
-        type=str2bool,
-        default=None,
-        help="true: legacy exact-day-of-year ranking; false: rank over the training window. "
-        f"Default: {'false' if QDM_RANK_WINDOWED else 'true'} (config.QDM_RANK_WINDOWED).",
-    )
-    parser.add_argument(
         "--resolution",
         type=str,
         choices=sorted(ADJUST_CHUNK_SIZE.keys()),
@@ -524,12 +501,6 @@ def parse_args():
         type=str,
         default=None,
         help="Per-worker dask memory limit, e.g. 30GB (overrides the derived value).",
-    )
-    parser.add_argument(
-        "--isel",
-        type=str,
-        default=None,
-        help='Spatial subset for tests, e.g. "y=0:50,x=100:150" (applied to sim and trained data).',
     )
     parser.add_argument(
         "--worker_dir_local",
@@ -555,9 +526,6 @@ def parse_args():
     args.sim_path = Path(args.sim_path)
     args.adj_path = Path(args.adj_path)
     args.tmp_path = Path(args.tmp_path)
-    args.isel = parse_isel(args.isel)
-    if args.rank_main_only is None:
-        args.rank_main_only = not QDM_RANK_WINDOWED
     return args
 
 
@@ -831,27 +799,23 @@ if __name__ == "__main__":
         "partition": os.environ.get("SLURM_JOB_PARTITION"),
         "job_id": os.environ.get("SLURM_JOB_ID"),
         "cpus_on_node": os.cpu_count(),
-        "bias_adjust_version": BIAS_ADJUST_VERSION,
         "run_label": args.run_label,
     }
 
     try:
         logging.info("=" * 70)
-        logging.info(f"BIAS_ADJUST.PY - {BIAS_ADJUST_VERSION}")
+        logging.info("BIAS_ADJUST.PY")
         logging.info("=" * 70)
 
-        # --- QDM ranking-window patch (the point of patch_31d) ---
-        qdm_window_patch.apply(main_only=args.rank_main_only)
-        summary["rank_main_only"] = args.rank_main_only
+        # xclim 0.47 ranks `sim` against the exact day-of-year only, not the 31-day window
+        # the QDM was trained on; the patch makes adjust() rank over the training window.
+        qdm_window_patch.apply()
 
         # --- Open sim metadata first: resolution, chunks and memory sizing depend on it ---
         logging.info(f"Loading simulation dataset from {sim_path}")
         sim_ds = xr.open_zarr(sim_path, consolidated=True)
         var_id = get_var_id(sim_ds)
         logging.info(f"Processing variable: {var_id}")
-        if args.isel:
-            logging.info(f"Applying test subset isel={args.isel}")
-            sim_ds = sim_ds.isel(args.isel)
         resolution = infer_resolution(sim_ds[var_id], args.resolution)
         chunk_size = args.chunk_size or ADJUST_CHUNK_SIZE[resolution]
         adjustment_chunks = {"time": -1, "x": chunk_size, "y": chunk_size}
@@ -935,8 +899,6 @@ if __name__ == "__main__":
                 )
                 train_ds[var] = train_ds[var].transpose("y", "x", ...)
                 logging.info(f"After transpose: {var} dims = {train_ds[var].dims}")
-        if args.isel:
-            train_ds = train_ds.isel(args.isel)
         # Align the trained-store chunks with the adjustment chunks explicitly (xclim's
         # map_blocks would otherwise unify_chunks into irregular pieces).
         train_chunks = {"y": chunk_size, "x": chunk_size}
@@ -1038,17 +1000,16 @@ if __name__ == "__main__":
         phase["squeeze_s"] = round(time.time() - t0, 1)
 
         provenance = {
-            "qdm_rank_main_only": str(args.rank_main_only),
-            "qdm_rank_window_days": 1 if args.rank_main_only else QDM_WINDOW,
-            "qdm_train_window_days": QDM_WINDOW,
-            "qdm_nquantiles": QDM_NQUANTILES,
+            # ranking and training share the trained object's window (qdm_window_patch)
+            "qdm_rank_window_days": int(qm.group.window),
+            "qdm_train_window_days": int(qm.group.window),
+            "qdm_nquantiles": int(train_ds.sizes["quantiles"]),
             "qdm_adjust_chunk_size": chunk_size,
             "n_cells_without_trained_qdm": n_untrained,
             "nan_policy": "NaN where sim is NaN or the cell has no trained QDM (all-NaN af); "
             "other QDM-produced NaN filled with the unadjusted sim value",
             "xclim_version": xclim.__version__,
             "cmip6_utils_commit": git_commit_of(__file__),
-            "bias_adjust_version": BIAS_ADJUST_VERSION,
             "bias_adjust_run_label": args.run_label,
             "bias_adjust_job_id": str(os.environ.get("SLURM_JOB_ID", "")),
             "trained_qdm_path": str(train_path),

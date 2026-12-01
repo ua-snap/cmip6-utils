@@ -1,7 +1,7 @@
 """Render the QC PDF for one (resolution, variable, model), or the per-resolution summary PDF.
 
 Reads only the small files written by qc_stats.py (no zarr access), so it is fast.
-Section A compares the new (patched) outputs with the previous published outputs;
+Section A compares the new outputs with the previous published outputs;
 Section B repeats the standard QC from the production notebooks on the new outputs.
 
 usage: python qc_report.py model   --res 12km --var pr --model MIROC6

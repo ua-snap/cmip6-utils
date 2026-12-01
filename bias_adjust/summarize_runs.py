@@ -1,9 +1,9 @@
 """Collect the RUN_SUMMARY json lines written by bias_adjust.py job logs into one CSV.
 
 Example usage:
-    python summarize_runs.py --log_dirs /beegfs/.../tests/slurm_legacy/bias_adjust \
-        /beegfs/.../tests/slurm_windowed_c25/bias_adjust \
-        --out_csv /beegfs/.../tests/diagnostics/timing_calibration.csv
+    python summarize_runs.py \
+        --log_dirs /beegfs/CMIP6/$USER/cmip6_12km_downscaling/slurm/bias_adjust \
+        --out_csv /beegfs/CMIP6/$USER/cmip6_12km_downscaling/qc/run_summary.csv
 """
 
 import argparse
@@ -60,7 +60,6 @@ if __name__ == "__main__":
             "run_label",
             "sim",
             "resolution",
-            "rank_main_only",
             "chunk_size",
             "n_workers",
             "threads_per_worker",
