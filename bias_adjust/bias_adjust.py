@@ -686,8 +686,8 @@ def count_chunk_files(zarr_path, var_id):
 def squeeze_in_memory(arr, var_id):
     """Clip an in-memory numpy array per config (NaN-preserving); return (arr, attrs).
 
-    Reproduces the previous lazy `.where((v >= lo) | isnull, lo)` / `.where((v <= hi) |
-    isnull, hi)` logic exactly: np.clip / np.minimum / np.maximum propagate NaN.
+    Values below `lo` are set to `lo` and values above `hi` to `hi`; NaN stays NaN
+    (np.clip / np.minimum / np.maximum propagate NaN).
     """
     attrs = {}
     lo = hi = None
@@ -936,8 +936,8 @@ if __name__ == "__main__":
         # fillna writes raw, unadjusted GCM values there (3,439 such cells at 12 km).
         # Result: output NaN == (sim NaN | untrained cell), matching the published products.
         logging.info(
-            "Applying fillna fix: replacing QDM-produced NaN with unadjusted sim values "
-            "(trained cells only)"
+            "Filling QDM-produced NaN with unadjusted sim values in trained cells; "
+            "cells without a trained QDM stay NaN"
         )
         untrained = train_ds["af"].isnull().all(["dayofyear", "quantiles"])
         scen = scen.fillna(sim_var).where(~untrained).astype(OUTPUT_DTYPE)
@@ -987,7 +987,7 @@ if __name__ == "__main__":
             raise RuntimeError(f"Unexpected dims after compute: {scen_ds[var_id].dims}")
         logging.info(f"Bias adjustment completed for {var_id}")
 
-        # --- Squeeze in memory (identical limits/logic to the previous lazy version) ---
+        # --- Squeeze (clip) in memory: config.SQUEEZE_LIMITS, or histogram quantiles for dtr ---
         t0 = time.time()
         arr = scen_ds[var_id].values
         if arr.dtype != np.dtype(OUTPUT_DTYPE):
@@ -1038,12 +1038,8 @@ if __name__ == "__main__":
             }
         }
 
-        if adj_path.exists():
-            logging.info(f"Removing existing adjusted data store at {adj_path}")
-            shutil.rmtree(adj_path)
-
-        # Write to a .writing sibling first, then atomically rename to adj_path.
-        # This ensures a failed or partial run never corrupts the live output.
+        # Write to a .writing sibling first and replace adj_path only once that write has
+        # succeeded, so a failed run leaves any existing output in place.
         # The data is fully in memory (numpy) here: nothing is recomputed during the write.
         tmp_adj_path = adj_path.parent / (adj_path.name + ".writing")
         try:
@@ -1064,6 +1060,9 @@ if __name__ == "__main__":
                 f"Write finished in {phase['write_s']} s; chunk files visible: {n_files_after_write}"
             )
 
+            if adj_path.exists():
+                logging.info(f"Replacing existing adjusted data store at {adj_path}")
+                shutil.rmtree(adj_path)
             tmp_adj_path.rename(adj_path)
             n_files_after_rename = count_chunk_files(adj_path, var_id)
             summary["chunk_files_after_write"] = n_files_after_write
@@ -1108,10 +1107,13 @@ if __name__ == "__main__":
         logging.error(f"FATAL ERROR during processing or writing: {e}")
         logging.exception("Traceback:")
         logging.error(f"Bias adjustment FAILED for {sim_path.name}")
-        for path_to_clean in [adj_path, adj_path.parent / (adj_path.name + ".writing")]:
-            if path_to_clean.exists():
-                logging.info(f"Cleaning up {path_to_clean}")
-                shutil.rmtree(path_to_clean, ignore_errors=True)
+        # Only remove this run's partial write. adj_path is left alone: it is either a
+        # previous run's output (untouched until a write succeeds) or was already removed
+        # above because it failed read-back validation.
+        tmp_adj_path = adj_path.parent / (adj_path.name + ".writing")
+        if tmp_adj_path.exists():
+            logging.info(f"Cleaning up {tmp_adj_path}")
+            shutil.rmtree(tmp_adj_path, ignore_errors=True)
 
     finally:
         # Cleanup Dask client (but leave worker directory - Dask may still be using it)
