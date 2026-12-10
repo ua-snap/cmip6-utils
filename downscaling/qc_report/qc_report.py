@@ -124,6 +124,8 @@ def ecdf(ax, v, color, label, lw=1.4, z=2):
 
 
 def doy_window(doy, center, half=15):
+    # +/-15 days = the 31-day window the QDM is trained and ranked over
+    # (QDM_WINDOW in bias_adjust/config.py); kept local so the report stays standalone.
     d = np.abs(doy.astype(int) - int(center))
     return np.minimum(d, 365 - d) <= half
 

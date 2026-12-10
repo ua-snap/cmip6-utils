@@ -11,10 +11,11 @@ cheap (metadata only, seconds per store)
   - provenance attrs present; QDM ranking window == training window
 
 full (reads both stores once each)
-  - NaN count equal to the sim's, AND per-cell NaN-count map (sum over time) equal,
-    AND per-timestep NaN-count series (sum over y, x) equal  -> NaN mask equality
-    (the fillna fix guarantees output NaN == input NaN; this is the strongest cheap
-    proxy that needs no chunk alignment between the two stores)
+  - NaN count equal to the expected count (sim NaN | cell without a trained QDM), AND
+    per-cell NaN-count map (sum over time) equal, AND per-timestep NaN-count series
+    (sum over y, x) equal  -> NaN mask equality (bias_adjust.py guarantees output NaN ==
+    sim NaN | untrained cell; this is the strongest cheap proxy that needs no chunk
+    alignment between the two stores)
   - finite nanmin / nanmax, count outside config.SQUEEZE_LIMITS (should be 0)
   - optional --hash: sha1 over the md5 of every decoded chunk, for bitwise run-to-run
     comparisons

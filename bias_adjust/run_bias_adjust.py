@@ -2,7 +2,7 @@
 
 example usage:
     python run_bias_adjust.py \
-        --partition t2small \
+        --partition analysis \
         --conda_env_name cmip6-utils \
         --worker_script /beegfs/CMIP6/$USER/cmip6-utils/bias_adjust/bias_adjust.py \
         --sim_dir /beegfs/CMIP6/$USER/cmip6_4km_downscaling/cmip6_zarr/ \
@@ -12,8 +12,8 @@ example usage:
         --models 'GFDL-ESM4 CESM2' \
         --scenarios 'historical ssp245' \
         --variables 'tasmax pr' \
-        --slurm_dir /beegfs/CMIP6/$USER/cmip6_downscaling/slurm \
-        --resolution 12km
+        --slurm_dir /beegfs/CMIP6/$USER/cmip6_4km_downscaling/slurm \
+        --resolution 4km
 
 Optional:
     --exclude 'sfcWind:CNRM-CM6-1-HR:historical sfcWind:EC-Earth3-Veg:historical'
