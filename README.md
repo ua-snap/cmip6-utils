@@ -26,7 +26,7 @@ conda activate cmip6-utils
 
 ### Coarse Regridding and Computing Indicators
 
-- [`regridding/`](regridding/README.md) — Regrid mirrored CMIP6 data to a common grid and crop to a pan-Arctic domain (50N-90N). Handles land-only variables by using the land area fraction variable (`sftlf`), if available.
+- [`regridding/`](regridding/README.md) — Regrid mirrored CMIP6 data onto the grid and extent of a target grid file (e.g. a common pan-Arctic grid, 50N-90N). Land/sea variables are masked using land area fraction (`sftlf`) files where available.
 - [`indicators/`](indicators/README.md) — Compute climate indicators (via `xclim`) from the regridded CMIP6 data.
 
 ### Statistical Downscaling
