@@ -51,7 +51,7 @@ Legacy, not part of the current pipeline:
 1. Convert inputs to zarr: `run_cmip6_netcdf_to_zarr.py`, `run_era5_netcdf_to_zarr.py`.
 2. Train on historical data: `run_train_qm.py`.
 3. Adjust the historical run and all scenarios: `run_bias_adjust.py`.
-   - `--resolution` (`12km` by default; pass `4km` for 4 km runs) selects the Slurm time, CPUs and memory from `config.SLURM_BIAS_ADJUST`.
+   - `--resolution` (`12km` by default; pass `4km` for 4 km runs) selects the Slurm time, CPUs and memory from `config.SLURM_BIAS_ADJUST`. 4 km runs need the `analysis` partition: they do not fit on 128 GB t2small nodes.
    - Each job infers its resolution from the grid and sizes its Dask cluster from `config.DASK_ADJUST`.
    - `--skip_complete` skips outputs that already pass the cheap completeness check.
    - `--dry_run` writes the Slurm scripts without submitting them.
@@ -70,4 +70,4 @@ Each `run_*.py` script builds and submits Slurm jobs over a suite of models/scen
 - chunks `(365, 100, 100)`, zstd compression;
 - global attributes carry the source attributes plus provenance: QDM settings, clip limits and counts, xclim version, code commit, and input paths.
 
-Each store is written to a `.writing` sibling, renamed into place, and read back before the job reports success. A failed job leaves no partial output.
+Each store is written to a `.writing` sibling, renamed into place, and read back before the job reports success. An existing store is replaced only after the new write has succeeded, so a failed job leaves no partial output and keeps any previous output in place.
