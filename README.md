@@ -34,7 +34,7 @@ conda activate cmip6-utils
 - [`downscaling/`](downscaling/README.md) and [`bias_adjust/`](bias_adjust/README.md) — Downscale CMIP6 data to a higher-resolution ERA5 target grid using quantile delta mapping bias adjustment. Includes cascade regridding setup, which uses utilities from [`regridding/`](regridding/), and script-based QC reports for the downscaled outputs ([`downscaling/qc_report/`](downscaling/qc_report/README.md)).
 - [`derived/`](derived/README.md) — Compute derived (non-indicator) variables: daily temperature range (`dtr`) before bias adjustment, and `tasmin` (adjusted `tasmax` − adjusted `dtr`) after it.
 - [`climatologies/`](climatologies/README.md) — Compute monthly/seasonal climatologies by era from the downscaled data and the ERA5 reference, for each model plus a multi-model ensemble mean.
-- [`reformat/`](reformat/README.md) — Reformat final outputs (variable order, ensemble dimension, attributes) for public data release.
+- [`reformat/`](reformat/README.md) — Reformat final outputs (variable order, ensemble dimension, attributes) for public data release. Still under development pending guidance for preprocessing cloud-accessible datasets for USGS GeoDataPortal.
 
 
 ## Other
