@@ -1,108 +1,50 @@
-# Regrid CMIP6 on ACDN
+# Regridding
 
-This directory is used for regridding the CMIP6 data mirrored on the Arctic Climate Data Node. This pipeline will regrid the specified set of models, scenarios, variables, and frequencies (e.g. temporal resolutions) to the grid of some specified file (referred to as the target grid file). This includes cropping the extent of regridded outputs to match the extent of the target file if it is of a larger extent.
+Regrids mirrored CMIP6 data (`transfers/`) onto the grid of a target grid file (`--target_grid_fp`), using `xesmf`. The output covers the target file's extent: nothing here crops, so crop the target grid to get a regional product (for example 50N-90N, as the Prefect common-grid flow does). The original common grid was NCAR's CESM2 native grid, also shared by a few other chosen models (TaiESM1, NorESM2-MM); see `explore_grids.ipynb` for the selection rationale. The downscaling runs use ERA5 target grids.
 
-Note - this pipeline was previously used for a single fixed grid - that used by the NCAR CESM2 model, which is also shared by a few of the other chosen models (TaiESM1, NorESM2-MM).
+Land/sea variables (`landsea_variables` in `config.py`: `mrro`, `mrsos`, `mrsol`, `snd`, `snw` = land; `siconc` = sea) are regridded with source and destination masks, so masking stays consistent downstream. The destination mask comes from the target `sftlf` (`--target_sftlf_fp`), or else the model's own `sftlf` (per-model paths in `model_sftlf_lu` in `config.py`; not all models have one). The source mask comes from the source data's own NaNs where their coverage is plausible, or else the model's `sftlf`, or else the target `sftlf`. With no `sftlf` at all, no masking is applied.
 
-This pipeline also crops these datasets to a pan-arctic domain of 50N - 90N. 
+This pipeline is normally run through Slurm jobs launched from [Prefect](https://github.com/ua-snap/prefect) flows (separate repo). `config.py` holds lookup tables copied from `transfers/config.py`, so that no environment variables are needed under Prefect, plus regridding-specific tables. Each `run_*.py` launcher and `slurm.py` prints its submitted job ID to stdout for the flow to parse.
 
-## Regridding pipeline
+## Components
 
-### Structure
+- `config.py` — lookup tables: models/institutions, variables/table IDs, land/sea variables, per-model `sftlf` paths, batch file name template
+- `generate_batch_files.py` — groups mirrored files into batch text files by model, scenario, frequency, variable and grid (at most 200 files / ~50 GB per batch); also handles `dtr` from its own directory layout
+- `run_generate_batch_files.py` — submits `generate_batch_files.py` as a Slurm job, writing batches to `<slurm_dir>/first_regrid/batch`
+- `slurm.py` — submits the first regridding pass as one Slurm array job, one task per batch file (at most 10 running at once)
+- `regrid.py` — regrids the files in one batch file to the target grid (see Outputs)
+- `run_regrid_again.py` — builds batches and submits a Slurm array job that re-regrids already-regridded output onto a new target grid (`--stage second|final`, required), with optional per-model land masks from `--sftlf_dir`
+- `qc.py` / `qc.ipynb` / `run_qc.py` — QC: `run_qc.py` submits a job that runs `qc.ipynb` (functions in `qc.py`) with papermill and writes `<working_dir>/qc/qc_out.ipynb` and `.html`: a min/max comparison against the source files plus plots of a random sample
+- `explore_grids.ipynb`, `explore_regridding.ipynb`, `explore_regridding_nan.ipynb`, `explore_regrid.ipynb` — exploratory notebooks (grid selection, `xesmf` behavior, NaN handling)
+- `conda_init.sh` — legacy conda init script, not used by current code
 
-Here is a description of the pipeline.
+## Cascade regridding (downscaling)
 
-* `conda_init.sh`: a shell script for initializing conda in a blank shell that does not read the typical `.bashrc`, as is the case with new slurm jobs.
-* `config.py`: sets some constant variables.
-* `explore_grids.ipynb`: notebook for initial exploration of the grids found in the mirrored data, look here for rationale on chosen common grid. 
-* `explore_regrid.py`: notebook for exploring the regridded data using interactive viz tools. 
-* `explore_regridding.ipynb`: notebook for exploring the process of regridding a file using `xesmf` package.
-* `generate_batch_files.py`: script to generate the batch files in a single slurm job.
-* `get_min_max.py`: script to extract CMIP6 variable min/max values across all source files for a particular variable.
-* `get_min_max.sh`: script to call the corresponding python script for each variable listed. 
-* `qc.ipynb`: quality control notebook for evaluating a sample of regridded files visually. 
-* `regrid_cmip6.ipynb`: notebook for running the regridding of mirrored data.
-* `regrid.py`: main worker script for regridding a set of files. 
-* `slurm.py`: module with utilities for working with slurm.
-* `tests.slurm`: main script for running the tests from within in a slurm job. 
-* `write_get_min_max_all_variables_script.py`: helper script for updating the `get_min_max.sh` script, useful if there are many more variables added to the mirrored dataset. 
+The Prefect `downscale_cmip6` flow uses these scripts for downscaling's cascade regridding. The first pass (`run_generate_batch_files.py`, `slurm.py`, `regrid.py`) goes onto an intermediate grid. `run_regrid_again.py --stage second` and then `--stage final` go onto successively finer target grids, using per-model `sftlf` masks made by `downscaling/regrid_sftlf_to_target.py`.
 
-### Running the pipeline
+## Running
 
-1. Copy the `regridding/conda_init.sh` script to your home directory. Note that this script assumes you have `miniconda3` installed in your home directory. (If you have already performed the `transfers/` pipeline, you will already have this file and can skip this step.)
+Jobs assume miniconda3 at `$HOME/miniconda3` and a conda env built from `environment.yml`. All paths are command-line arguments; see each script's `--help` for the required ones.
 
-2. Set the environment variables. **NOTE**: these paths are passed as arguments to `slurm` functions, which do not recognize the tilde notation (`~/`) commonly used to alias a home directory. For this reason, the entire path must be explicitly defined e.g. `/home/kmredilla/path/to/dir` instead of `~/path/to/dir`.
+1. Build batches: `run_generate_batch_files.py` (`--conda_env_name --generate_batch_files_script --cmip6_directory --slurm_dir --vars --freqs --models --scenarios`). It runs `generate_batch_files.py` as a Slurm job, which reads grid info for every mirrored file and can take a while.
+2. Regrid: the Prefect `regrid_cmip6` flow, or `slurm.py` directly (`--regrid_batch_dir --regrid_dir --target_grid_fp --interp_method --regrid_script --slurm_dir --conda_env_name --vars --freqs --models --scenarios`; optional `--target_sftlf_fp --no_clobber --rasdafy --partition`).
+3. QC: `run_qc.py` (the Prefect flow runs it after regridding).
+4. Copy the regridded data (your `--regrid_dir`) to permanent storage, ideally from a `screen` session (iterate by model if `rsync` errors on the whole tree):
+   ```sh
+   rsync -av <regrid_dir> /beegfs/CMIP6/arctic-cmip6/
+   ```
+5. Fix permissions (directories 755, files 644):
+   ```sh
+   find /beegfs/CMIP6/arctic-cmip6/regrid -type d -exec chmod 755 {} \;
+   find /beegfs/CMIP6/arctic-cmip6/regrid -type f -exec chmod 644 {} \;
+   ```
 
-##### `SCRATCH_DIR`
+## Outputs
 
-This should be set to the path where you will write the regridded files initially. Something like:
-
-```sh
-export SCRATCH_DIR=/center1/CMIP6/kmredilla/cmip6_regridding
-```
-
-##### `PROJECT_DIR`
-
-This should be set to the path of the `cmip6-utils` repo on the system. This is done for referencing scripts and constants as an alternative to adding this path to the `PYTHONPATH` env var. E.g.:
-
-```sh
-export PROJECT_DIR=/home/kmredilla/repos/cmip6-utils
-``` 
-
-##### `CONDA_INIT`
-
-This should be set to the path of the `conda_init.sh` script copied to your home directory.
-
-```sh
-export CONDA_INIT=/home/kmredilla/conda_init.sh
-```
-
-##### `SLURM_EMAIL`
-
-Email address to send failed slurm job notifications to. Honestly not sure if this is working on Chinook04 currently.
-
-```sh
-export SLURM_EMAIL=kmredilla@alaska.edu
-```
-
-3. Generate batch files
-
-Here we will generate text files containing batches of CMIP6 filepaths that have a common grid to be worked on in a given slurm job. 
-
-Execute the `generate_batch_files.py` script to create these files. This could take a bit of time, as all of the grid information is being read in and grouped for each of the CMIP6 files. 
-
-```sh
-python generate_batch_files.py
-```
-
-4. Regrid the data
-
-Next, use the `regrid_cmip6.ipynb` to orchestrate the slurm jobs which will regrid all CMIP6 files listed in the batch files created in the previous step. Follow the text in the notebook for instructions on running this step. **NOTE**: If you have not already loaded the `slurm` module on your Chinook account, you will need to add the following new line to your `~/.bashrc` or `~/.bash_profile`:
-
-```
-module load slurm
-```
-
-5. Use the `qc.ipynb` notebook to visually check a sample of the regridded data.
-
-6. Run the `get_min_max.sh` script, then run the regridding test suite by executing `sbatch tests.slurm`. This will test all regridded files by variable and ensure that the regridded data falls within a tolerance of the minimums and maximums. The first script will extract the minimum and maximum values from the files to be regridded and write them in a `tmp/` directory for comparison. Note - if you have added new variables that are not yet in `get_min_max.sh`, you need to add those variables in the script or run the `write_get_min_max_all_variables_script.py` which will do so automatically.
-
-7. Copy the regridded data off scratch space
-
-Now, copy the regridded data off of scratch space to a permanent location. For now, this will be `/beegfs/CMIP6/arctic-cmip6/regrid`. It is recommended to do this in a `screen` session as it could take a while. **NOTE**: you may need to iterate by model or some other grouping factor in case of weird errors that can happen with `rsync` failing (contacted RCS about these but unresolved). Things seem to work better if you run `rsync` on something like each model's directory.
-
-```sh
-rsync -av $SCRATCH_DIR/regrid /beegfs/CMIP6/arctic-cmip6/
-```
-
-8. Ensure the permissions are set
-
-Make sure that the permissions are set correctly for this. A sane strategy would be to set directories to 755 (drwxr-xr-x) and set the files to 644 (-rw-r--r--). This can be done with:
-
-```sh
-# directories
-find /beegfs/CMIP6/arctic-cmip6/regrid -type d -exec chmod 755 {} \;
-
-# files
-find /beegfs/CMIP6/arctic-cmip6/regrid -type f -exec chmod 644 {} \;
-```
+`regrid.py` writes one file per year to `<regrid_dir>/<model>/<scenario>/<frequency>/<variable>/`. File names drop the variant and replace the grid label with `regrid`. It also:
+- drops years before 1950;
+- converts daily data to a `noleap` calendar (360-day calendars gain days, Gregorian loses Feb 29) with time units "days since 1950-01-01";
+- adds a WGS84 CRS when the output has a `lon` dimension;
+- with `--rasdafy`, applies unit conversions and Rasdaman-specific tweaks;
+- skips existing outputs with `--no-clobber`;
+- appends inputs that fail to `<batch_dir>/failed_to_regrid.txt` and exits 1.
