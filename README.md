@@ -4,7 +4,7 @@ This is SNAP's repo for working with CMIP6 climate model data. It covers the ful
 
 Pipeline stages run on UAF's Chinook HPC, often via Prefect (see https://github.com/ua-snap/prefect) and expect the data paths described in each subdirectory's README. 
 
-Note that stage directories may include stale code that is unused in the production pipeline. For a stripped down version of the codebase utilities, see https://github.com/ua-snap/cmip6-downscaling and/or the official code release here: https://zenodo.org/records/22086730
+Note that stage directories may include stale code that is unused in the production pipeline. For a stripped down version of the codebase utilities, see https://github.com/ua-snap/cmip6-downscaling and/or the official code release here: [https://zenodo.org/records/25106846](https://zenodo.org/records/25106846)
 
 ## Setup
 
